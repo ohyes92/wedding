@@ -1029,14 +1029,34 @@ html.opened #bgm{opacity:1;pointer-events:auto}
       ctx=new AC();master=ctx.createGain();master.gain.value=0;
       var d=ctx.createDelay(1),fb=ctx.createGain(),wet=ctx.createGain();
       d.delayTime.value=.37;fb.gain.value=.3;wet.gain.value=.24;
-      master.connect(ctx.destination);master.connect(d);d.connect(fb);fb.connect(d);d.connect(wet);wet.connect(ctx.destination);
+      var out=ctx.createGain();out.gain.value=1;
+      if(ctx.createDynamicsCompressor){var c=ctx.createDynamicsCompressor();c.threshold.value=-14;c.knee.value=10;c.ratio.value=5;c.attack.value=.004;c.release.value=.2;out.connect(c);c.connect(ctx.destination)}
+      else out.connect(ctx.destination);
+      master.connect(out);master.connect(d);d.connect(fb);fb.connect(d);d.connect(wet);wet.connect(out);
+    }
+    /* 아이폰은 무음(진동) 스위치가 켜져 있으면 Web Audio 소리가 나지 않는다.
+       오디오 세션을 '재생'으로 바꾸고, 구형 iOS용으로 무음 오디오를 함께 돌려 미디어 채널로 소리가 나게 한다. */
+    var hush;
+    function unlock(){
+      try{if(navigator.audioSession){navigator.audioSession.type='playback';return}}catch(e){}
+      if(!/iPhone|iPad|iPod/i.test(navigator.userAgent)&&!(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return;
+      try{
+        if(!hush){
+          var n=4410,buf=new ArrayBuffer(44+n*2),v=new DataView(buf),w=function(o,t){for(var i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+          w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+          v.setUint32(24,44100,true);v.setUint32(28,88200,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+          hush=new Audio(URL.createObjectURL(new Blob([buf],{type:'audio/wav'})));hush.loop=true;hush.setAttribute('playsinline','');
+        }
+        var pr=hush.play();if(pr&&pr.catch)pr.catch(function(){});
+      }catch(e){}
     }
     function play(){
       if(!AC){say('이 브라우저에서는 배경음을 재생할 수 없어요');return}
+      unlock();
       if(!ctx)init();
-      ctx.resume();on=true;
+      var rs=ctx.resume();if(rs&&rs.catch)rs.catch(function(){});on=true;
       nextT=ctx.currentTime+.12;step=Math.floor(step/6)*6;
-      master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setTargetAtTime(.55,ctx.currentTime,.25);
+      master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setTargetAtTime(1.5,ctx.currentTime,.25);
       sched();timer=setInterval(sched,110);
       btn.classList.add('on');btn.setAttribute('aria-pressed','true');
     }
@@ -1044,6 +1064,7 @@ html.opened #bgm{opacity:1;pointer-events:auto}
       on=false;clearInterval(timer);
       if(ctx){master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setTargetAtTime(0,ctx.currentTime,.12);
         setTimeout(function(){if(!on)ctx.suspend()},900)}
+      if(hush)try{hush.pause()}catch(e){}
       btn.classList.remove('on');btn.setAttribute('aria-pressed','false');
     }
     btn.addEventListener('click',function(){on?stop():play()});
