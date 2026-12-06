@@ -973,15 +973,28 @@ html.opened #bgm{opacity:1;pointer-events:auto}
     if(!name){$('rName').classList.add('err');$('rName').focus();say('성함을 적어 주세요');return}
     var yes=form.attend.value==='참석',
         data={side:form.side.value,name:name,attend:form.attend.value,count:yes?n:0,meal:yes?form.meal.value:'-',at:new Date().toISOString()};
-    /* NOTE: 서버가 없어 이 기기에만 저장됩니다. 실제로 받으려면 여기에서 폼 서비스·스프레드시트 등으로 data를 전송하세요. */
     try{var k='rsvp-eunseop-jeongin',l=JSON.parse(localStorage.getItem(k)||'[]');l.push(data);localStorage.setItem(k,JSON.stringify(l))}catch(err){}
-    $('thanksMsg').innerHTML='';
-    var p=$('thanksMsg');
-    p.appendChild(document.createTextNode(name+' 님, 소중한 마음 잘 전달되었습니다.'));
-    p.appendChild(document.createElement('br'));
-    p.appendChild(document.createTextNode(yes?'예식 날 반갑게 뵙겠습니다.':'마음만으로도 깊이 감사드립니다.'));
-    form.hidden=true;thanks.hidden=false;sheet.scrollTop=0;
+    /* 응답은 구글 폼 "김은섭 · 김정인 결혼식 참석 여부"로 전송됩니다 (폼의 응답 탭에서 확인). */
+    var body=new URLSearchParams();
+    body.append('entry.426658156',data.side);
+    body.append('entry.904445411',data.name);
+    body.append('entry.1939055490',data.attend);
+    body.append('entry.1112271453',yes?n+'명':'-');
+    body.append('entry.1882474538',data.meal);
+    var sb=form.querySelector('button[type=submit]');
+    if(sb.disabled)return;
+    sb.disabled=true;sb.textContent='전달하는 중…';
+    function done(){sb.disabled=false;sb.textContent='전달하기'}
+    fetch(RSVP_URL,{method:'POST',mode:'no-cors',body:body}).then(function(){
+      done();
+      var p=$('thanksMsg');p.innerHTML='';
+      p.appendChild(document.createTextNode(name+' 님, 소중한 마음 잘 전달되었습니다.'));
+      p.appendChild(document.createElement('br'));
+      p.appendChild(document.createTextNode(yes?'예식 날 반갑게 뵙겠습니다.':'마음만으로도 깊이 감사드립니다.'));
+      form.hidden=true;thanks.hidden=false;sheet.scrollTop=0;
+    },function(){done();say('전달하지 못했어요. 연결을 확인하고 다시 눌러 주세요')});
   });
+  var RSVP_URL='https://docs.google.com/forms/d/e/1FAIpQLSdzmI57MMABpQVVqLiBQ7YhWrAdtH36wR8kgKOgz-Ya9_EHIA/formResponse';
 
   /* ── share ── */
   var SITE_URL='https://ohyes92.github.io/wedding/';   /* 게시된 청첩장 주소 — 공유·링크 복사에 이 주소를 씁니다 */
@@ -994,9 +1007,11 @@ html.opened #bgm{opacity:1;pointer-events:auto}
   });
   $('shareLink').addEventListener('click',function(){copy(cleanUrl(),'링크가 복사되었어요')});
 
-  /* ── background music: a small music box, synthesised with Web Audio ── */
+  /* ── background music: a small music box, synthesised in code (no audio file) ──
+     The melody is rendered once into a looping WAV in memory and played through an <audio> element,
+     which also sounds on iPhones with the silent switch on. */
   (function(){
-    var btn=$('bgm'),AC=window.AudioContext||window.webkitAudioContext,ctx,master,timer,step=0,nextT=0,on=false,STEP=.31;
+    var btn=$('bgm'),audio=null,on=false,STEP=.31,SR=22050;
     /* [bass, [arpeggio ×3], [melody ×6]]  — 16 bars in 3/4, C major */
     var M=[
       [60,[67,72,67],[76,0,79,0,84,0]],[57,[64,69,64],[83,0,81,0,76,0]],
@@ -1008,67 +1023,50 @@ html.opened #bgm{opacity:1;pointer-events:auto}
       [53,[65,69,65],[84,0,81,0,77,0]],[60,[64,67,64],[76,0,79,0,84,0]],
       [55,[62,65,62],[83,0,86,0,83,0]],[60,[67,72,67],[84,0,0,0,0,0]]
     ];
-    function ting(m,t,g,len){
-      var f=440*Math.pow(2,(m-69)/12),o=ctx.createOscillator(),o2=ctx.createOscillator(),a=ctx.createGain(),a2=ctx.createGain();
-      o.type='sine';o.frequency.value=f;o2.type='sine';o2.frequency.value=f*4.02;
-      a.gain.setValueAtTime(0.0001,t);a.gain.linearRampToValueAtTime(g,t+.006);a.gain.exponentialRampToValueAtTime(.0001,t+len);
-      a2.gain.setValueAtTime(0.0001,t);a2.gain.linearRampToValueAtTime(g*.16,t+.004);a2.gain.exponentialRampToValueAtTime(.0001,t+.3);
-      o.connect(a);o2.connect(a2);a.connect(master);a2.connect(master);
-      o.start(t);o2.start(t);o.stop(t+len+.05);o2.stop(t+.36);
-    }
-    function sched(){
-      while(nextT<ctx.currentTime+.45){
-        var bar=M[Math.floor(step/6)%M.length],p=step%6,mel=bar[2][p];
-        if(p===0)ting(bar[0],nextT,.3,2.6);
-        if(p%2===1)ting(bar[1][(p-1)/2],nextT,.11,1.5);
-        if(mel)ting(mel,nextT,.27,2.2);
-        nextT+=STEP;step++;
-      }
-    }
-    function init(){
-      ctx=new AC();master=ctx.createGain();master.gain.value=0;
-      var d=ctx.createDelay(1),fb=ctx.createGain(),wet=ctx.createGain();
-      d.delayTime.value=.37;fb.gain.value=.3;wet.gain.value=.24;
-      var out=ctx.createGain();out.gain.value=1;
-      if(ctx.createDynamicsCompressor){var c=ctx.createDynamicsCompressor();c.threshold.value=-14;c.knee.value=10;c.ratio.value=5;c.attack.value=.004;c.release.value=.2;out.connect(c);c.connect(ctx.destination)}
-      else out.connect(ctx.destination);
-      master.connect(out);master.connect(d);d.connect(fb);fb.connect(d);d.connect(wet);wet.connect(out);
-    }
-    /* 아이폰은 무음(진동) 스위치가 켜져 있으면 Web Audio 소리가 나지 않는다.
-       오디오 세션을 '재생'으로 바꾸고, 구형 iOS용으로 무음 오디오를 함께 돌려 미디어 채널로 소리가 나게 한다. */
-    var hush;
-    function unlock(){
-      try{if(navigator.audioSession){navigator.audioSession.type='playback';return}}catch(e){}
-      if(!/iPhone|iPad|iPod/i.test(navigator.userAgent)&&!(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return;
-      try{
-        if(!hush){
-          var n=4410,buf=new ArrayBuffer(44+n*2),v=new DataView(buf),w=function(o,t){for(var i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
-          w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
-          v.setUint32(24,44100,true);v.setUint32(28,88200,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
-          hush=new Audio(URL.createObjectURL(new Blob([buf],{type:'audio/wav'})));hush.loop=true;hush.setAttribute('playsinline','');
+    function render(){
+      var N=Math.round(M.length*6*STEP*SR),buf=new Float32Array(N),TAU=Math.PI*2;
+      function ting(m,t,g,len){
+        var f=440*Math.pow(2,(m-69)/12),s0=Math.round(t*SR),n=Math.round(len*SR),k=Math.log(2000)/n,
+            w1=TAU*f/SR,w2=TAU*f*4.02/SR,k2=Math.log(2000)/(.3*SR),at=Math.round(.005*SR),i,e,v;
+        for(i=0;i<n;i++){
+          e=Math.exp(-k*i);if(i<at)e*=i/at;
+          v=g*e*Math.sin(w1*i);
+          if(w2<2.6)v+=g*.16*Math.exp(-k2*i)*Math.sin(w2*i);
+          buf[(s0+i)%N]+=v;                                   /* tails wrap round, so the loop is seamless */
         }
-        var pr=hush.play();if(pr&&pr.catch)pr.catch(function(){});
-      }catch(e){}
+      }
+      var step,bar,p,mel,t;
+      for(step=0;step<M.length*6;step++){
+        bar=M[Math.floor(step/6)];p=step%6;mel=bar[2][p];t=step*STEP;
+        if(p===0)ting(bar[0],t,.3,2.6);
+        if(p%2===1)ting(bar[1][(p-1)/2],t,.11,1.5);
+        if(mel)ting(mel,t,.27,2.2);
+      }
+      var D=Math.round(.37*SR),out=new Float32Array(N),i,pk=0;   /* soft echo */
+      for(i=0;i<N;i++){out[i]=buf[i]+.26*buf[(i-D+N)%N]+.08*buf[(i-2*D+2*N)%N];if(Math.abs(out[i])>pk)pk=Math.abs(out[i])}
+      var ab=new ArrayBuffer(44+N*2),v=new DataView(ab),w=function(o,s){for(var i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))},sc=.82/pk*32767;
+      w(0,'RIFF');v.setUint32(4,36+N*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+      v.setUint32(24,SR,true);v.setUint32(28,SR*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,N*2,true);
+      for(i=0;i<N;i++)v.setInt16(44+i*2,out[i]*sc,true);
+      return new Blob([ab],{type:'audio/wav'});
     }
+    function setOn(v){on=v;btn.classList.toggle('on',v);btn.setAttribute('aria-pressed',v?'true':'false')}
     function play(){
-      if(!AC){say('이 브라우저에서는 배경음을 재생할 수 없어요');return}
-      unlock();
-      if(!ctx)init();
-      var rs=ctx.resume();if(rs&&rs.catch)rs.catch(function(){});on=true;
-      nextT=ctx.currentTime+.12;step=Math.floor(step/6)*6;
-      master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setTargetAtTime(1.5,ctx.currentTime,.25);
-      sched();timer=setInterval(sched,110);
-      btn.classList.add('on');btn.setAttribute('aria-pressed','true');
+      try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+      try{
+        if(!audio){
+          audio=new Audio();audio.loop=true;audio.preload='auto';audio.setAttribute('playsinline','');
+          audio.src=URL.createObjectURL(render());
+        }
+        setOn(true);
+        var pr=audio.play();
+        if(pr&&pr.catch)pr.catch(function(){setOn(false);say('배경음을 재생하지 못했어요. 한 번 더 눌러 주세요')});
+      }catch(e){setOn(false);say('이 브라우저에서는 배경음을 재생할 수 없어요')}
     }
-    function stop(){
-      on=false;clearInterval(timer);
-      if(ctx){master.gain.cancelScheduledValues(ctx.currentTime);master.gain.setTargetAtTime(0,ctx.currentTime,.12);
-        setTimeout(function(){if(!on)ctx.suspend()},900)}
-      if(hush)try{hush.pause()}catch(e){}
-      btn.classList.remove('on');btn.setAttribute('aria-pressed','false');
-    }
+    function stop(){setOn(false);if(audio)try{audio.pause()}catch(e){}}
     btn.addEventListener('click',function(){on?stop():play()});
     document.addEventListener('visibilitychange',function(){if(document.hidden&&on)stop()});
+    window.__bgm=function(){return audio};
   })();
 })();
 </script>
